@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EDUVERSE</title>
+<style>:root{color-scheme:light dark}body{font:16px system-ui;max-width:52rem;margin:auto;padding:1rem}
+input,select,button{font:inherit;padding:.6rem;margin:.25rem;border-radius:8px;border:1px solid #8886}button{background:#4f46e5;color:#fff;cursor:pointer}
+.card{border:1px solid #8884;border-radius:12px;padding:1rem;margin:.75rem 0}dialog{border-radius:16px;text-align:center;padding:2rem}video{width:100%;max-width:25rem;border-radius:8px}</style>
+<h1>EDUVERSE</h1><main id="main"></main><section id="live"></section><dialog id="ring"></dialog>
+<script src="/socket.io/socket.io.js"></script><script src="/lk.js"></script><script>
+let me=JSON.parse(sessionStorage.me||'null'),sock,audio,timer,room,current,watching;
+const h=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+const btn=(t,f)=>h('button',{type:'button',onclick:()=>Promise.resolve(f()).catch(e=>alert(e.message))},t);
+async function api(url,body,method=body?'POST':'GET'){const r=await fetch('/api'+url,{method,headers:{'content-type':'application/json',authorization:'Bearer '+me?.token},body:body&&JSON.stringify(body)});
+  const d=await r.json();if(!r.ok)throw Error(d.error);return d}
+const unlock=()=>{audio??=new AudioContext();audio.resume();window.Notification?.requestPermission()};
+addEventListener('click',unlock,{once:true});
+function beep(){if(audio?.state!=='running')return;for(const[f,at]of[[660,0],[880,.25],[660,.5]]){const o=audio.createOscillator();o.frequency.value=f;o.connect(audio.destination);o.start(audio.currentTime+at);o.stop(audio.currentTime+at+.2)}}
+const quiet=()=>{clearInterval(timer);ring.close()};
+function incoming(i){quiet();ring.replaceChildren(h('h2',{},'📞 Incoming class'),h('p',{},i.teacher+' · '+i.room),
+  btn('JOIN CLASS',()=>{quiet();return enter(i.session)}),btn('DECLINE',()=>{quiet();return api(`/sessions/${i.session}/decline`,{})}));
+  ring.showModal();beep();timer=setInterval(beep,2000);setTimeout(()=>current!==i.session&&quiet(),45000);
+  if(document.hidden&&window.Notification?.permission==='granted')new Notification('Incoming class',{body:i.teacher+' · '+i.room})}
+async function enter(id){await leave();const d=await api(`/sessions/${id}/join`,{});current=id;
+  const videos=h('div');live.replaceChildren(h('h2',{},'Live classroom'),videos,btn('Leave',leave));
+  if(!d.video){videos.append('You are checked in. Video needs LiveKit keys (see README).');return}
+  const L=LivekitClient;room=new L.Room();const add=t=>videos.append(t.attach());
+  room.on(L.RoomEvent.TrackSubscribed,add).on(L.RoomEvent.TrackUnsubscribed,t=>t.detach().forEach(e=>e.remove())).on(L.RoomEvent.LocalTrackPublished,p=>p.track.kind==='video'&&add(p.track)).on(L.RoomEvent.LocalTrackUnpublished,p=>p.track.detach().forEach(e=>e.remove()));
+  await room.connect(d.url,d.token);const p=room.localParticipant;
+  for(const[label,key,set]of[['Mic','isMicrophoneEnabled','setMicrophoneEnabled'],['Camera','isCameraEnabled','setCameraEnabled'],['Share screen','isScreenShareEnabled','setScreenShareEnabled']])live.append(btn(label+' on/off',()=>p[set](!p[key])));
+  live.append(btn('Full screen',()=>videos.requestFullscreen()));await p.enableCameraAndMicrophone()}
+async function leave(){if(!current)return;const id=current;current=null;room?.disconnect();room=null;live.replaceChildren();await api(`/sessions/${id}/leave`,{})}
+async function roster(){if(!watching)return;const list=await api('/sessions/'+watching);document.getElementById('roster')?.replaceChildren(...list.map(s=>h('li',{},`${s.name}: ${s.status==='pending'?'no response':s.status} · ${Math.floor((s.seconds||0)/60)} min`)))}
+function start(){sock=io({auth:{token:me.token}});sock.on('invite',incoming).on('roster',id=>id===watching&&roster()).on('ended',id=>{quiet();if(id===current)leave()});home()}
+async function home(){const rooms=await api('/rooms'),teacher=me.user.role==='teacher';const field=h('input',{placeholder:teacher?'New classroom name':'Invitation code'});
+  main.replaceChildren(h('p',{},`${me.user.name} (${me.user.role}) `,btn('Log out',async()=>{await leave();await api('/logout',{});sessionStorage.clear();location.reload()})),
+  field,btn(teacher?'Create classroom':'Join classroom',async()=>{await api(teacher?'/rooms':'/join',teacher?{name:field.value}:{code:field.value});await home()}),
+  ...(rooms.length?rooms.map(r=>h('div',{className:'card'},h('h3',{},r.name),...(teacher?[h('p',{},`Code: ${r.code} · ${r.students} students`),
+    ...(r.session?[btn('Enter class',()=>{watching=r.session;roster();return enter(r.session)}),btn('Responses',()=>{watching=r.session;return roster()}),btn('End class',async()=>{await leave();await api(`/sessions/${r.session}/end`,{});await home()})]
+    :[btn('START CLASS & INVITE STUDENTS',async()=>{watching=(await api(`/rooms/${r.id}/start`,{})).session;await home();await roster()})])]:[]))):[h('p',{},'No classrooms yet.')]),
+  teacher?h('ul',{id:'roster'}):'')}
+if(me)start();else{const f={name:h('input',{placeholder:'Name (new accounts)'}),email:h('input',{placeholder:'Email',type:'email'}),password:h('input',{placeholder:'Password (8+)',type:'password'}),role:h('select',{},h('option',{},'student'),h('option',{},'teacher'))};
+  const go=async path=>{unlock();me=await api(path,Object.fromEntries(Object.entries(f).map(([k,e])=>[k,e.value])));sessionStorage.me=JSON.stringify(me);start()};
+  main.append(...Object.values(f),btn('Log in',()=>go('/login')),btn('Register',()=>go('/register')))}
+</script>

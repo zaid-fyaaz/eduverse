@@ -1,0 +1,18 @@
+process.env.PORT=0;process.env.DB_FILE=':memory:';
+const server=require('./server'),{io}=require('socket.io-client'),assert=require('assert');
+server.on('listening',async()=>{const base='http://localhost:'+server.address().port;
+  const call=async(url,token,body)=>{const r=await fetch(base+'/api'+url,{method:body?'POST':'GET',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:body&&JSON.stringify(body)});return{code:r.status,...{data:await r.json()}}};
+  const reg=async role=>(await call('/register','',{name:role,email:role+'@x.io',password:'password123',role})).data.token;
+  const t=await reg('teacher'),s=await reg('student');
+  await call('/rooms',t,{name:'Math'});const[room]=(await call('/rooms',t)).data;
+  assert.equal((await call('/rooms',s,{name:'x'})).code,403);
+  await call('/join',s,{code:room.code});
+  const sock=io(base,{auth:{token:s}});await new Promise(r=>sock.on('connect',r));
+  const ringing=new Promise(r=>sock.on('invite',r));
+  const{session}=(await call(`/rooms/${room.id}/start`,t,{})).data;
+  assert.equal((await ringing).room,'Math');
+  await call(`/sessions/${session}/join`,s,{});
+  assert.equal((await call('/sessions/'+session,t)).data[0].status,'accepted');
+  await call(`/sessions/${session}/end`,t,{});
+  assert.equal((await call(`/sessions/${session}/join`,s,{})).code,404);
+  console.log('PASS: register, roles, join code, ringing invite, accept, end class');sock.close();process.exit(0)});
